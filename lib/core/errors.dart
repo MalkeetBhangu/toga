@@ -4,6 +4,8 @@ enum AuthFailureReason {
   learnerNotFound,
   sessionExpired,
   networkUnavailable,
+  secureStorageUnavailable,
+  invalidResponse,
   staleSessionGeneration,
   unknown,
 }

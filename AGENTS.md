@@ -5,7 +5,7 @@ Project: Flutter offline study/quiz app (assessment). Flutter 3.35.7 / Dart 3.9.
 ## Folder structure
 ```
 lib/
-├── main.dart / main_mock.dart   # prod entry / dev entry (only main_mock imports dev/mock)
+├── main.dart    # single entry point, with the simulated API enabled in debug mode
 ├── app/          # app.dart, router.dart (guards), theme.dart, config.dart
 ├── core/         # clock.dart, errors.dart, ids.dart, logger.dart
 ├── domain/       # immutable null-safe models (learner, session, lesson, draft, outbox_item, submission_ack)
@@ -24,7 +24,7 @@ test/{unit,widget,scenarios}/   integration_test/   assets/seed/   docs/
 ## Layer rules
 - ui -> controllers -> repositories -> data. `ui/` never imports `data/`. Controllers never import Dio or SQLite.
 - `domain/` and `core/` import nothing from other layers. Models are immutable (`final`, `copyWith`).
-- Only `main_mock.dart` imports `dev/mock/`. Release builds must not contain mock code or the dev panel.
+- Only `main.dart` imports `dev/mock/`. Its debug branch is the only path that uses mock code. Release builds must not contain mock code or the dev panel.
 
 ## Non-negotiable behaviour
 - Access token in memory only; refresh token and encryption key in secure storage.
@@ -37,7 +37,7 @@ test/{unit,widget,scenarios}/   integration_test/   assets/seed/   docs/
 - Never log tokens, credentials or answers. Never disable TLS validation in release code.
 
 ## Commands
-- Run: `flutter run -d <device-id> -t lib/main_mock.dart`
+- Run: `flutter run -d <device-id>`
 - Analyze: `flutter analyze`
 - Test: `flutter test` and `flutter test integration_test -d <device-id>`
 - Format: `dart format --set-exit-if-changed .`
