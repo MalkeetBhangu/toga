@@ -2,8 +2,6 @@ enum LessonMode { online, offline, empty, error }
 
 enum LessonFigure { airfoil }
 
-typedef LocalQuizScore = ({int correct, int total});
-
 class Lesson {
   Lesson({
     required this.id,
@@ -23,19 +21,6 @@ class Lesson {
   final List<QuizQuestion> questions;
   final List<LessonSection> sections;
   final LessonFigure? figure;
-
-  LocalQuizScore? scoreAnswers(Map<String, int> answers) {
-    if (questions.isEmpty ||
-        questions.any((question) => question.correctOption == null)) {
-      return null;
-    }
-    return (
-      correct: questions
-          .where((question) => answers[question.id] == question.correctOption)
-          .length,
-      total: questions.length,
-    );
-  }
 
   Lesson copyWith({
     String? id,
@@ -66,23 +51,33 @@ class LessonSection {
       LessonSection(title: title ?? this.title, body: body ?? this.body);
 }
 
+class Option {
+  const Option({required this.id, required this.text});
+
+  final String id;
+  final String text;
+
+  Option copyWith({String? id, String? text}) =>
+      Option(id: id ?? this.id, text: text ?? this.text);
+}
+
 class QuizQuestion {
   QuizQuestion({
     required this.id,
     required this.prompt,
-    required List<String> options,
+    required List<Option> options,
     this.correctOption,
   }) : options = List.unmodifiable(options);
 
   final String id;
   final String prompt;
-  final List<String> options;
+  final List<Option> options;
   final int? correctOption;
 
   QuizQuestion copyWith({
     String? id,
     String? prompt,
-    List<String>? options,
+    List<Option>? options,
     int? correctOption,
   }) => QuizQuestion(
     id: id ?? this.id,
@@ -91,6 +86,8 @@ class QuizQuestion {
     correctOption: correctOption ?? this.correctOption,
   );
 }
+
+typedef Question = QuizQuestion;
 
 class LessonDraft {
   LessonDraft({
@@ -110,3 +107,5 @@ class LessonDraft {
         answers: answers ?? this.answers,
       );
 }
+
+typedef Draft = LessonDraft;

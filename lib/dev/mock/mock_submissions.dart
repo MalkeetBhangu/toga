@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../../core/errors.dart';
@@ -7,6 +8,7 @@ import '../../data/secure/token_store.dart';
 import '../../domain/lesson.dart';
 import 'mock_auth_server.dart';
 import 'mock_lessons.dart';
+import 'mock_server_controls.dart';
 
 final class MockSubmissionTransport implements SubmissionTransport {
   MockSubmissionTransport(
@@ -14,13 +16,34 @@ final class MockSubmissionTransport implements SubmissionTransport {
     this._lessons,
     this._storage, {
     required this.offline,
+    required this.controls,
   });
 
   final MockAuthServer _auth;
   final MockLessonTransport _lessons;
   final SecureCredentialStorage _storage;
   final bool offline;
+  final MockServerControls controls;
   Future<void> _tail = Future<void>.value();
+
+  static const _receiptIndexKey = 'toga.mock.receipts.index.v1';
+
+  Future<void> resetServerRecords() {
+    final request = _tail.then((_) async {
+      final encoded = await _storage.read(_receiptIndexKey);
+      if (encoded != null) {
+        final values = jsonDecode(encoded);
+        if (values is List) {
+          for (final key in values.whereType<String>()) {
+            await _storage.delete(key);
+          }
+        }
+      }
+      await _storage.delete(_receiptIndexKey);
+    });
+    _tail = request.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return request;
+  }
 
   @override
   Future<Object?> submit(
@@ -35,12 +58,19 @@ final class MockSubmissionTransport implements SubmissionTransport {
     return request;
   }
 
-  Future<Map<String, Object?>> _submit(
+  Future<Object?> _submit(
     String token,
     Map<String, Object?> payload,
     String idempotencyKey,
   ) async {
-    if (offline) throw const SubmissionFailure(503);
+    if (offline || !controls.online) throw const SubmissionFailure(503);
+    await Future<void>.delayed(controls.latency);
+    if (controls.simulateExpiredToken(token)) {
+      throw const AuthException(
+        AuthFailureReason.sessionExpired,
+        'The mock server expired this access token.',
+      );
+    }
     final learnerId = _auth.ownerOfAccessToken(token);
     if (learnerId == null) {
       throw const AuthException(
@@ -74,6 +104,43 @@ final class MockSubmissionTransport implements SubmissionTransport {
     if (lesson.revision != payload['content_revision']) {
       throw const SubmissionFailure(409, code: 'STALE_CONTENT');
     }
+
+    switch (controls.scenario) {
+      case MockServerScenario.serverBusy
+          when controls.consume(MockServerScenario.serverBusy):
+        throw const SubmissionFailure(503);
+      case MockServerScenario.rateLimit
+          when controls.consume(MockServerScenario.rateLimit):
+        throw const SubmissionFailure(429, retryAfter: Duration(seconds: 1));
+      case MockServerScenario.timeout
+          when controls.consume(MockServerScenario.timeout):
+        throw TimeoutException('The mock server timed out.');
+      case MockServerScenario.staleContent
+          when controls.consume(MockServerScenario.staleContent):
+        throw const SubmissionFailure(409, code: 'STALE_CONTENT');
+      case MockServerScenario.malformedResponse
+          when controls.consume(MockServerScenario.malformedResponse):
+        return const {'status': 'invalid acknowledgement'};
+      case MockServerScenario.invalidRequest
+          when controls.consume(MockServerScenario.invalidRequest):
+        throw const SubmissionFailure(400, code: 'INVALID_REQUEST');
+      case MockServerScenario.none ||
+          MockServerScenario.succeed ||
+          MockServerScenario.expireToken ||
+          MockServerScenario.loseResponseAfterCommit ||
+          MockServerScenario.denyRefresh ||
+          MockServerScenario.serverBusy ||
+          MockServerScenario.rateLimit ||
+          MockServerScenario.timeout ||
+          MockServerScenario.staleContent ||
+          MockServerScenario.malformedResponse ||
+          MockServerScenario.invalidRequest:
+        break;
+    }
+
+    if (controls.scenario == MockServerScenario.succeed) {
+      controls.consume(MockServerScenario.succeed);
+    }
     final answers = payload['answers'];
     if (answers is! Map<String, Object?> ||
         answers.length != lesson.questions.length) {
@@ -88,6 +155,15 @@ final class MockSubmissionTransport implements SubmissionTransport {
     }
     final ack = _ack(payload, learnerId, idempotencyKey, lesson);
     await _storage.write(key, jsonEncode({'body': encoded, 'ack': ack}));
+    final receiptIndex = await _storage.read(_receiptIndexKey);
+    final receiptKeys = receiptIndex == null
+        ? <String>[]
+        : (jsonDecode(receiptIndex) as List).whereType<String>().toList();
+    if (!receiptKeys.contains(key)) receiptKeys.add(key);
+    await _storage.write(_receiptIndexKey, jsonEncode(receiptKeys));
+    if (controls.shouldLoseResponseAfterCommit(idempotencyKey)) {
+      throw TimeoutException('The mock server lost the response after commit.');
+    }
     return ack;
   }
 

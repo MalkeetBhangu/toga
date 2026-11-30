@@ -6,7 +6,6 @@ import '../widgets/sign_in_layout.dart';
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
     super.key,
-    this.onChooseLearner,
     this.onViewDownloads,
     this.onSignIn,
     this.onClearError,
@@ -14,7 +13,6 @@ class LoginScreen extends StatefulWidget {
     this.busy = false,
   });
 
-  final VoidCallback? onChooseLearner;
   final VoidCallback? onViewDownloads;
   final Future<bool> Function(String email, String password)? onSignIn;
   final VoidCallback? onClearError;
@@ -45,21 +43,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     TextInput.finishAutofillContext(shouldSave: false);
     await signIn(_email.text, _password.text);
-  }
-
-  void _chooseLearner() {
-    final chooseLearner = widget.onChooseLearner;
-    if (chooseLearner == null) {
-      _showDemoNotice(
-        'Choose a demo learner',
-        'Demo learners will appear here once mock accounts are configured.',
-      );
-      return;
-    }
-
-    FocusScope.of(context).unfocus();
-    TextInput.finishAutofillContext(shouldSave: false);
-    chooseLearner();
   }
 
   void _clearStatus(String _) {
@@ -221,11 +204,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
-            OutlinedButton(
-              onPressed: widget.busy ? null : _chooseLearner,
-              child: const Text('Choose a demo learner'),
-            ),
             if (widget.onViewDownloads case final viewDownloads?)
               TextButton(
                 onPressed: widget.busy ? null : viewDownloads,

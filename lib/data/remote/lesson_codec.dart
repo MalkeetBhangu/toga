@@ -71,7 +71,17 @@ abstract final class LessonCodec {
     return QuizQuestion(
       id: _identifier(value['id']),
       prompt: _text(value['prompt']),
-      options: options.map(_text).toList(),
+      options: [
+        for (final (index, option) in options.indexed)
+          switch (option) {
+            String text => Option(id: '$index', text: _text(text)),
+            Map<String, Object?> record => Option(
+              id: _identifier(record['id']),
+              text: _text(record['text']),
+            ),
+            _ => throw const FormatException(),
+          },
+      ],
       correctOption: correctOption as int?,
     );
   }
@@ -103,7 +113,10 @@ abstract final class LessonCodec {
         {
           'id': question.id,
           'prompt': question.prompt,
-          'options': question.options,
+          'options': [
+            for (final option in question.options)
+              {'id': option.id, 'text': option.text},
+          ],
           if (question.correctOption case final option?)
             'correctOption': option,
         },

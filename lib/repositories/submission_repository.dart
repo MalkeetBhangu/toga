@@ -75,8 +75,10 @@ final class SubmissionRepository {
         lessonId: draft.lesson.id,
         revision: draft.lesson.revision,
         answers: answers,
-        localScore: draft.lesson.scoreAnswers(answers),
       ),
+      status: SubmissionStatus.pending,
+      createdAt: _clock.now(),
+      updatedAt: _clock.now(),
     );
     items[draft.lesson.id] = item;
     await _store.write(learnerId, items);
@@ -139,13 +141,17 @@ final class SubmissionRepository {
           remaining() > Duration.zero &&
           sent < SubmissionRetryPolicy.attempts;
       try {
-        if (!reconciling) {
-          tracked = await _record(
-            tracked.copyWith(delivery: SubmissionDelivery.uncertain),
-            tracked,
-            current,
-          );
-        }
+        tracked = await _record(
+          tracked.copyWith(
+            delivery: SubmissionDelivery.uncertain,
+            status: SubmissionStatus.syncing,
+            attemptCount: tracked.attemptCount + 1,
+            clearLastErrorCode: true,
+            updatedAt: _clock.now(),
+          ),
+          tracked,
+          current,
+        );
         if (!canSend() || tracked.delivery != SubmissionDelivery.uncertain) {
           break;
         }
@@ -165,7 +171,16 @@ final class SubmissionRepository {
               return _api.submit(token, snapshot);
             }, expectedLearnerId: snapshot.learnerId)
             .timeout(timeout);
-        return _record(tracked.copyWith(ack: ack), tracked, current);
+        return _record(
+          tracked.copyWith(
+            ack: ack,
+            status: SubmissionStatus.acknowledged,
+            clearLastErrorCode: true,
+            updatedAt: _clock.now(),
+          ),
+          tracked,
+          current,
+        );
       } on SubmissionFailure catch (error) {
         final rejection = switch (error.status) {
           409 when error.code == 'STALE_CONTENT' =>
@@ -176,30 +191,65 @@ final class SubmissionRepository {
         };
         if (rejection != null) {
           return _record(
-            tracked.copyWith(rejection: rejection),
+            tracked.copyWith(
+              rejection: rejection,
+              status: rejection == SubmissionRejection.staleContent
+                  ? SubmissionStatus.stale
+                  : SubmissionStatus.failed,
+              lastErrorCode: error.code ?? 'http_${error.status}',
+              updatedAt: _clock.now(),
+            ),
             tracked,
             current,
           );
         }
         if (error.status != 429 && error.status != 503) return tracked;
-        if (!reconciling) {
-          tracked = await _record(
-            tracked.copyWith(delivery: SubmissionDelivery.busy),
-            tracked,
-            current,
-          );
-        }
+        tracked = await _record(
+          tracked.copyWith(
+            delivery: reconciling ? tracked.delivery : SubmissionDelivery.busy,
+            status: SubmissionStatus.pending,
+            lastErrorCode: 'http_${error.status}',
+            updatedAt: _clock.now(),
+          ),
+          tracked,
+          current,
+        );
         retryAfter = error.retryAfter;
       } on TimeoutException {
         // A retry uses the same persisted snapshot and operation key.
+        tracked = await _record(
+          tracked.copyWith(
+            status: SubmissionStatus.pending,
+            lastErrorCode: 'timeout',
+            updatedAt: _clock.now(),
+          ),
+          tracked,
+          current,
+        );
       } on AuthException {
         if (sent == previousAttempts && !reconciling) {
           return _record(prior, tracked, current);
         }
-        return tracked;
+        return _record(
+          tracked.copyWith(
+            status: SubmissionStatus.authRequired,
+            lastErrorCode: 'auth_required',
+            updatedAt: _clock.now(),
+          ),
+          tracked,
+          current,
+        );
       } on FormatException {
         // An invalid acknowledgement cannot move this item out of the queue.
-        return tracked;
+        return _record(
+          tracked.copyWith(
+            status: SubmissionStatus.pending,
+            lastErrorCode: 'malformed_ack',
+            updatedAt: _clock.now(),
+          ),
+          tracked,
+          current,
+        );
       } finally {
         liveAttempt = false;
       }
@@ -211,6 +261,16 @@ final class SubmissionRepository {
         break;
       }
       await _delay(delay.isNegative ? Duration.zero : delay);
+    }
+    if (tracked.status == SubmissionStatus.syncing) {
+      return _record(
+        tracked.copyWith(
+          status: SubmissionStatus.pending,
+          updatedAt: _clock.now(),
+        ),
+        tracked,
+        current,
+      );
     }
     return tracked;
   }

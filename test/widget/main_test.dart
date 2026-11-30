@@ -12,10 +12,6 @@ void main() {
   final passwordField = find.byType(TextFormField).last;
   final signIn = find.widgetWithText(FilledButton, 'Sign in');
   final forgotPassword = find.widgetWithText(TextButton, 'Forgot password?');
-  final demoLearner = find.widgetWithText(
-    OutlinedButton,
-    'Choose a demo learner',
-  );
 
   testWidgets('main.dart launches the working debug login', (tester) async {
     const storage = MethodChannel(
@@ -53,7 +49,9 @@ void main() {
     expect(passwordField, findsOneWidget);
     expect(signIn, findsOneWidget);
 
-    await tester.tap(demoLearner);
+    await tester.enterText(emailField, 'learner-a@example.com');
+    await tester.enterText(passwordField, 'toga-demo-123');
+    await tester.tap(signIn);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
     await tester.pumpAndSettle();
@@ -103,15 +101,15 @@ void main() {
     final logo = find.byIcon(Icons.flight_takeoff);
     final footer = find.text('Demo environment - mock data');
     expect(tester.getCenter(logo).dx, 195);
-    expect(tester.getCenter(logo).dy, closeTo(182, 16));
+    expect(tester.getCenter(logo).dy, closeTo(203, 8));
     expect(tester.getRect(signIn).left, 16);
     expect(tester.getRect(signIn).right, 374);
-    expect(tester.getRect(signIn).top, closeTo(568, 16));
-    expect(demoLearner.hitTestable(), findsOneWidget);
+    expect(tester.getRect(signIn).top, closeTo(609, 8));
+    expect(find.text('Choose a demo learner'), findsNothing);
     expect(tester.getRect(footer).bottom, 860);
   });
 
-  testWidgets('secondary actions show the available demo information', (
+  testWidgets('forgot password shows the available demo information', (
     tester,
   ) async {
     await tester.pumpWidget(const TogaApp());
@@ -124,15 +122,6 @@ void main() {
     );
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
-
-    await tester.tap(demoLearner);
-    await tester.pumpAndSettle();
-    expect(
-      find.text(
-        'Demo learners will appear here once mock accounts are configured.',
-      ),
-      findsOneWidget,
-    );
   });
 
   testWidgets('validates required credentials and email format', (

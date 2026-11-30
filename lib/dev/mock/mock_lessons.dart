@@ -4,20 +4,35 @@ import '../../data/remote/lesson_api.dart';
 import '../../data/remote/lesson_codec.dart';
 import '../../domain/lesson.dart';
 import 'lesson_seed.g.dart';
+import 'mock_server_controls.dart';
 
 final class MockLessonTransport implements LessonTransport {
-  MockLessonTransport({int unitsRevision = 1})
-    : _lessons = _loadCatalog(unitsRevision);
+  MockLessonTransport({int unitsRevision = 1, this.controls})
+    : _unitsRevision = unitsRevision,
+      _lessons = _loadCatalog(unitsRevision);
 
   // The assessment kit specifies these indices for each of its quiz revisions.
   static const _correctChoices = [1, 0, 1, 0, 0];
-  final List<Map<String, Object?>> _lessons;
+  final MockServerControls? controls;
+  int _unitsRevision;
+  List<Map<String, Object?>> _lessons;
+
+  void setUnitsRevision(int revision) {
+    if (_unitsRevision == revision) return;
+    _unitsRevision = revision;
+    _lessons = _loadCatalog(revision);
+  }
 
   Map<String, Object?>? latestLesson(Object? id) =>
       _lessons.where((lesson) => lesson['id'] == id).firstOrNull;
 
   @override
   Future<Object?> fetchLessons(LessonMode mode) async {
+    if (controls?.online == false) {
+      await Future<void>.delayed(controls!.latency);
+      throw const LessonRequestException(offline: true);
+    }
+    await Future<void>.delayed(controls?.latency ?? Duration.zero);
     return switch (mode) {
       LessonMode.online => _lessons,
       LessonMode.empty => const <Object>[],

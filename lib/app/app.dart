@@ -13,11 +13,13 @@ class TogaApp extends StatelessWidget {
     this.createSessionController,
     this.createLessonController,
     this.demoLearners = const [],
+    this.mockServerControlsBuilder,
   });
 
   final SessionController Function()? createSessionController;
   final LessonController Function()? createLessonController;
   final List<Learner> demoLearners;
+  final WidgetBuilder? mockServerControlsBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -28,6 +30,7 @@ class TogaApp extends StatelessWidget {
             createController: createSessions,
             createLessons: createLessonController,
             demoLearners: demoLearners,
+            mockServerControlsBuilder: mockServerControlsBuilder,
           );
 
     return MaterialApp(

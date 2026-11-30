@@ -29,7 +29,11 @@ final class OutboxStore {
       final serverTotal = value['serverTotal'];
       final rejection = value['rejection'];
       final deliveryName = value['delivery'];
-      final score = value['localScore'];
+      final statusName = value['status'];
+      final attemptCount = value['attemptCount'] ?? 0;
+      final lastErrorCode = value['lastErrorCode'];
+      final createdAt = value['createdAt'];
+      final updatedAt = value['updatedAt'];
       if (operationKey is! String ||
           operationKey.isEmpty ||
           (sessionId != null && (sessionId is! String || sessionId.isEmpty)) ||
@@ -41,7 +45,12 @@ final class OutboxStore {
           (serverScore != null && (serverScore is! int || serverScore < 0)) ||
           (serverTotal != null &&
               (serverTotal is! int || serverTotal != answers.length)) ||
-          (receipt != null && rejection != null)) {
+          (receipt != null && rejection != null) ||
+          attemptCount is! int ||
+          attemptCount < 0 ||
+          (lastErrorCode != null && lastErrorCode is! String) ||
+          (createdAt != null && createdAt is! String) ||
+          (updatedAt != null && updatedAt is! String)) {
         throw const FormatException();
       }
       final blocked = SubmissionRejection.values
@@ -54,10 +63,21 @@ final class OutboxStore {
       if (deliveryName != null && delivery == null) {
         throw const FormatException();
       }
-      if (score != null &&
-          (score is! int || score < 0 || score > answers.length)) {
+      final storedStatus = SubmissionStatus.values
+          .where((status) => status.name == statusName)
+          .firstOrNull;
+      if (statusName != null && storedStatus == null) {
         throw const FormatException();
       }
+      final status =
+          storedStatus ??
+          (receipt != null
+              ? SubmissionStatus.acknowledged
+              : blocked == SubmissionRejection.staleContent
+              ? SubmissionStatus.stale
+              : blocked != null
+              ? SubmissionStatus.failed
+              : SubmissionStatus.pending);
       return MapEntry(
         id,
         OutboxItem(
@@ -69,9 +89,6 @@ final class OutboxStore {
             lessonId: id,
             revision: revision,
             answers: answers.cast<String, int>(),
-            localScore: score is int
-                ? (correct: score, total: answers.length)
-                : null,
           ),
           ack: receipt is String
               ? SubmissionAck(
@@ -81,6 +98,15 @@ final class OutboxStore {
                 )
               : null,
           rejection: blocked,
+          status: status,
+          attemptCount: attemptCount,
+          lastErrorCode: lastErrorCode as String?,
+          createdAt: createdAt is String
+              ? DateTime.parse(createdAt)
+              : DateTime.fromMillisecondsSinceEpoch(0),
+          updatedAt: updatedAt is String
+              ? DateTime.parse(updatedAt)
+              : DateTime.fromMillisecondsSinceEpoch(0),
           // Older pending entries may already have been sent before an upgrade.
           delivery: delivery ?? SubmissionDelivery.uncertain,
         ),
@@ -101,8 +127,12 @@ final class OutboxStore {
               'revision': entry.value.snapshot.revision,
               'answers': entry.value.snapshot.answers,
               'delivery': entry.value.delivery.name,
-              if (entry.value.snapshot.localScore case final score?)
-                'localScore': score.correct,
+              'status': entry.value.status.name,
+              'attemptCount': entry.value.attemptCount,
+              if (entry.value.lastErrorCode case final code?)
+                'lastErrorCode': code,
+              'createdAt': entry.value.createdAt.toIso8601String(),
+              'updatedAt': entry.value.updatedAt.toIso8601String(),
               if (entry.value.ack case final ack?) 'receiptId': ack.receiptId,
               if (entry.value.ack case final ack?) 'serverScore': ack.score,
               if (entry.value.ack case final ack?) 'serverTotal': ack.total,

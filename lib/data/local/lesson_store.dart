@@ -23,6 +23,8 @@ final class LessonStore {
     jsonEncode(lessons.map(LessonCodec.encode).toList()),
   );
 
+  Future<void> clearCatalog() => _storage.delete(_catalogKey);
+
   Future<Map<String, LessonDraft>> readDrafts(String learnerId) async {
     final value = await _storage.read(_learnerKey(learnerId));
     if (value == null) return {};

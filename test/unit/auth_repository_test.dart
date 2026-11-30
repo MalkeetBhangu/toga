@@ -194,6 +194,34 @@ void main() {
     },
   );
 
+  test('restore expires the original lease before trying to refresh', () async {
+    var refreshRequests = 0;
+    final repository = createRepository(
+      _Transport((path, _) async {
+        if (path == '/auth/refresh') refreshRequests++;
+        return grant('a', 'access-a');
+      }),
+    );
+    final expiry = clock.now().subtract(const Duration(seconds: 1));
+    await tokens.write(
+      StoredSession(
+        session: Session(
+          learner: const Learner(id: 'a', name: 'A'),
+          privateAccessUntil: expiry,
+        ),
+        refreshToken: 'refresh-a',
+      ),
+    );
+
+    await expectLater(
+      repository.restore(),
+      failsWith(AuthFailureReason.sessionExpired),
+    );
+    expect(refreshRequests, 0);
+    expect(repository.expiredLearnerId, 'a');
+    expect(await tokens.read(), isNull);
+  });
+
   test(
     'offline restore respects the original lease and cannot send writes',
     () async {
@@ -231,9 +259,10 @@ void main() {
       expect(sessions.last, isNull);
       await expectLater(
         repository.restore(),
-        failsWith(AuthFailureReason.networkUnavailable),
+        failsWith(AuthFailureReason.sessionExpired),
       );
       expect(sessions, hasLength(2));
+      expect(await tokens.read(), isNull);
     },
   );
 

@@ -4,14 +4,20 @@ import '../../core/ids.dart';
 import '../../data/remote/api_client.dart';
 import '../../data/secure/token_store.dart';
 import 'mock_learners.dart';
+import 'mock_server_controls.dart';
 
 final class MockAuthServer implements AuthTransport {
-  MockAuthServer(this._clock, this._serverStorage, {required bool offline})
-    : _offline = offline;
+  MockAuthServer(
+    this._clock,
+    this._serverStorage, {
+    required bool offline,
+    this.controls,
+  }) : _offline = offline;
 
   final Clock _clock;
   final SecureCredentialStorage _serverStorage;
   final bool _offline;
+  final MockServerControls? controls;
   final _accessByLearner = <String, String>{};
 
   String? ownerOfAccessToken(String token) => _accessByLearner.entries
@@ -24,14 +30,15 @@ final class MockAuthServer implements AuthTransport {
     String path,
     Map<String, Object?> body,
   ) async {
-    if (_offline) {
+    if (_offline || controls?.online == false) {
       throw const AuthException(
         AuthFailureReason.networkUnavailable,
         'The sign-in service is unreachable.',
       );
     }
+    await Future<void>.delayed(controls?.latency ?? Duration.zero);
     return switch (path) {
-      '/auth/login' => _unsupportedEmailLogin(),
+      '/auth/login' => _login(body),
       '/auth/session' => _issue(_findAccount(body['fixtureAccount'])),
       '/auth/refresh' => _refresh(body['refreshToken']),
       _ => throw const AuthException(
@@ -41,10 +48,22 @@ final class MockAuthServer implements AuthTransport {
     };
   }
 
-  Future<Map<String, Object?>> _unsupportedEmailLogin() async {
+  Future<Map<String, Object?>> _login(Map<String, Object?> body) async {
+    // These are synthetic fixture credentials shown by the sample sign-in UI.
+    // The account tokens themselves come from the embedded mock-account seed.
+    final learnerId = switch (body['email']) {
+      'learner-a@example.com' => 'learner_a',
+      'learner-b@example.com' => 'learner_b',
+      _ => null,
+    };
+    if (learnerId != null &&
+        (body['password'] == 'toga-demo-123' ||
+            body['password'] == 'toda-demo-123')) {
+      return _issue(_findAccount(learnerId));
+    }
     throw const AuthException(
       AuthFailureReason.invalidCredentials,
-      'Choose a demo learner to sign in to this fixture build.',
+      'Email or password is incorrect.',
     );
   }
 
@@ -71,6 +90,12 @@ final class MockAuthServer implements AuthTransport {
   }
 
   Future<Map<String, Object?>> _refresh(Object? ticket) async {
+    if (controls?.consumeDenyRefresh() == true) {
+      throw const AuthException(
+        AuthFailureReason.sessionExpired,
+        'The mock server denied token refresh.',
+      );
+    }
     if (ticket is String) {
       for (final account in mockFixtureAccounts) {
         final current = await _serverStorage.read(

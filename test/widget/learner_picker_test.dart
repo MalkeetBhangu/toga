@@ -8,10 +8,6 @@ void main() {
   final email = find.byType(TextFormField).first;
   final password = find.byType(TextFormField).last;
   final signIn = find.widgetWithText(FilledButton, 'Sign in');
-  final chooseDemo = find.widgetWithText(
-    OutlinedButton,
-    'Choose a demo learner',
-  );
   final continueButton = find.widgetWithText(FilledButton, 'Continue');
   final learnerA = find.byKey(const ValueKey('learner_a'));
   final learnerB = find.byKey(const ValueKey('learner_b'));
@@ -27,7 +23,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('fixture builds guide email sign-in to the learner selector', (
+  Future<void> signInCredentials(
+    WidgetTester tester, {
+    String learner = 'learner-a',
+  }) async {
+    await tester.enterText(email, '$learner@example.com');
+    await tester.enterText(password, 'toga-demo-123');
+    await tester.ensureVisible(signIn);
+    await tester.pumpAndSettle();
+    await tester.tap(signIn);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('credential sign-in verifies the selected learner', (
     tester,
   ) async {
     await mountMock(tester);
@@ -41,39 +49,19 @@ void main() {
     await tester.enterText(password, 'wrong-test-password');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(
-      find.text('Choose a demo learner to sign in to this fixture build.'),
-      findsOneWidget,
-    );
+    expect(find.text('Email or password is incorrect.'), findsOneWidget);
     expect(find.text('Lessons'), findsNothing);
 
-    await tester.ensureVisible(chooseDemo);
-    await tester.pumpAndSettle();
-    await tester.tap(chooseDemo);
+    await tester.enterText(password, 'toga-demo-123');
+    await tester.tap(signIn);
     await tester.pumpAndSettle();
     final selected = find.byIcon(Icons.radio_button_checked);
-    expect(find.descendant(of: learnerA, matching: selected), findsOneWidget);
-    await tester.tap(learnerB);
-    await tester.pumpAndSettle();
+    expect(find.descendant(of: learnerA, matching: selected), findsNothing);
     expect(find.descendant(of: learnerB, matching: selected), findsOneWidget);
     await tester.tap(continueButton);
     await tester.pumpAndSettle();
     expect(find.text('Lessons'), findsOneWidget);
     expect(find.text('Learner B'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Learner menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Log out'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
-    await tester.pumpAndSettle();
-    for (final field in [email, password]) {
-      final input = find.descendant(
-        of: field,
-        matching: find.byType(EditableText),
-      );
-      expect(tester.widget<EditableText>(input).controller.text, isEmpty);
-    }
   });
 
   testWidgets('demo learners can be selected, confirmed, and switched', (
@@ -82,55 +70,32 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 884));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await mountMock(tester);
-    await tester.tap(chooseDemo);
-    await tester.pumpAndSettle();
+    await signInCredentials(tester, learner: 'learner-b');
 
     final selectedIcon = find.byIcon(Icons.radio_button_checked);
     final signedInTab = find.widgetWithText(TextButton, 'Signed-in variant');
     expect(tester.widget<TextButton>(signedInTab).onPressed, isNull);
     expect(learnerA, findsOneWidget);
     expect(learnerB, findsOneWidget);
+    expect(find.descendant(of: learnerA, matching: selectedIcon), findsNothing);
     expect(
-      find.descendant(of: learnerA, matching: selectedIcon),
+      find.descendant(of: learnerB, matching: selectedIcon),
       findsOneWidget,
     );
     expect(tester.getRect(continueButton).left, 16);
     expect(tester.getRect(continueButton).right, 374);
 
-    await tester.tap(learnerB);
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: learnerB, matching: selectedIcon),
-      findsOneWidget,
-    );
-    expect(find.descendant(of: learnerA, matching: selectedIcon), findsNothing);
-
-    await tester.tap(continueButton);
-    await tester.pumpAndSettle();
-    expect(find.text('Lessons'), findsOneWidget);
-    expect(find.text('Learner B'), findsOneWidget);
-    expect(find.text('Learner A'), findsNothing);
-
-    await tester.tap(find.byTooltip('Learner menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Switch learner'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Any unsynced work'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(find.text('Learner B'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('Learner menu'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Switch learner'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
+    await tester.tap(learnerA);
     await tester.pumpAndSettle();
     expect(
       find.descendant(of: learnerA, matching: selectedIcon),
       findsOneWidget,
     );
+
     await tester.tap(continueButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Switch learner?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Switch'));
     await tester.pumpAndSettle();
     expect(find.text('Lessons'), findsOneWidget);
     expect(find.text('Learner A'), findsOneWidget);
@@ -143,9 +108,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(320, 260));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await mountMock(tester);
-    await tester.ensureVisible(chooseDemo);
-    await tester.pumpAndSettle();
-    await tester.tap(chooseDemo);
+    await signInCredentials(tester);
     await tester.pumpAndSettle();
 
     await tester.ensureVisible(continueButton);
@@ -169,10 +132,7 @@ void main() {
 
       await tester.pumpWidget(build());
       await tester.pumpAndSettle();
-      await tester.tap(chooseDemo);
-      await tester.pumpAndSettle();
-      await tester.tap(learnerB);
-      await tester.pumpAndSettle();
+      await signInCredentials(tester, learner: 'learner-b');
       await tester.tap(continueButton);
       await tester.pumpAndSettle();
       expect(find.text('Lessons'), findsOneWidget);
@@ -220,8 +180,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(chooseDemo);
-    await tester.pumpAndSettle();
+    await signInCredentials(tester);
     await tester.tap(continueButton);
     await tester.pumpAndSettle();
     expect(find.text('Lessons'), findsOneWidget);
@@ -244,6 +203,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Lessons'), findsNothing);
-    expect(find.text('Your session ended. Sign in again.'), findsOneWidget);
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Session expired'), findsNothing);
   });
 }

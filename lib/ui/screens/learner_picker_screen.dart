@@ -41,7 +41,7 @@ class _LearnerPickerScreenState extends State<LearnerPickerScreen> {
     final colors = Theme.of(context).colorScheme;
     final verifiedLearner = widget.verifiedLearner;
     final selectedLearner =
-        verifiedLearner ?? _selectedLearner ?? widget.learners.firstOrNull;
+        _selectedLearner ?? verifiedLearner ?? widget.learners.firstOrNull;
     final activeLearner = widget.activeLearner;
     final signedIn = activeLearner != null;
     final error = widget.error;
@@ -108,7 +108,7 @@ class _LearnerPickerScreenState extends State<LearnerPickerScreen> {
                   learner: learner,
                   selected: learner.id == selectedLearner?.id,
                   showRadio: verifiedLearner != null,
-                  onPressed: widget.busy || verifiedLearner != null
+                  onPressed: widget.busy
                       ? null
                       : () => setState(() => _selectedLearner = learner),
                 ),

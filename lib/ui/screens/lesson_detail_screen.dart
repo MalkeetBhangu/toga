@@ -3,10 +3,61 @@ import 'package:flutter/material.dart';
 import '../../controllers/lesson_controller.dart';
 import '../../domain/lesson.dart';
 
-class LessonDetailScreen extends StatelessWidget {
-  const LessonDetailScreen({super.key, required this.controller});
+class LessonDetailScreen extends StatefulWidget {
+  const LessonDetailScreen({
+    super.key,
+    required this.controller,
+    this.sessionExpired = false,
+    this.onSessionExpiredQuiz,
+  });
 
   final LessonController controller;
+  final bool sessionExpired;
+  final VoidCallback? onSessionExpiredQuiz;
+
+  @override
+  State<LessonDetailScreen> createState() => _LessonDetailScreenState();
+}
+
+class _LessonDetailScreenState extends State<LessonDetailScreen> {
+  bool _updateDialogShown = false;
+
+  LessonController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _showUpdateDialogWhenReady();
+  }
+
+  @override
+  void didUpdateWidget(covariant LessonDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _showUpdateDialogWhenReady();
+  }
+
+  void _showUpdateDialogWhenReady() {
+    if (_updateDialogShown || controller.newerRevision == null) return;
+    _updateDialogShown = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || controller.newerRevision == null) return;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => _LessonUpdatedDialog(
+          onReview: () {
+            Navigator.of(dialogContext).pop();
+            controller.startQuiz();
+          },
+          onReset: () async {
+            if (await controller.startNewRevision() && dialogContext.mounted) {
+              Navigator.of(dialogContext).pop();
+            }
+          },
+        ),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -97,7 +148,8 @@ class LessonDetailScreen extends StatelessWidget {
             ),
           ),
         ),
-        bottomNavigationBar: controller.leaseRemaining == null
+        bottomNavigationBar:
+            controller.leaseRemaining == null && !widget.sessionExpired
             ? null
             : DecoratedBox(
                 decoration: BoxDecoration(
@@ -112,12 +164,30 @@ class LessonDetailScreen extends StatelessWidget {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 608),
                       child: FilledButton.icon(
-                        onPressed: controller.canStudy
-                            ? controller.startQuiz
-                            : null,
-                        icon: const Icon(Icons.play_arrow_outlined, size: 19),
+                        onPressed: widget.sessionExpired
+                            ? () {
+                                controller.startLockedQuiz();
+                                widget.onSessionExpiredQuiz?.call();
+                              }
+                            : !controller.canStudy
+                            ? null
+                            : controller.newerRevision != null
+                            ? () => _showUpdateDialogWhenReady()
+                            : controller.startQuiz,
+                        icon: Icon(
+                          widget.sessionExpired
+                              ? Icons.play_arrow_outlined
+                              : controller.newerRevision != null
+                              ? Icons.update
+                              : Icons.play_arrow_outlined,
+                          size: 19,
+                        ),
                         label: Text(
-                          controller.openedSubmission != null
+                          widget.sessionExpired
+                              ? 'Start quiz'
+                              : controller.newerRevision != null
+                              ? 'Review update'
+                              : controller.openedSubmission != null
                               ? 'View submission'
                               : draft == null
                               ? 'Start quiz'
@@ -128,6 +198,86 @@ class LessonDetailScreen extends StatelessWidget {
                   ),
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _LessonUpdatedDialog extends StatelessWidget {
+  const _LessonUpdatedDialog({required this.onReview, required this.onReset});
+
+  final VoidCallback onReview;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: colors.primary, width: 2),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.update, color: colors.tertiary),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Lesson updated',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.tertiaryContainer,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                child: Text(
+                  'Automatic sending paused',
+                  style: TextStyle(color: colors.onTertiaryContainer),
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'A new version of this quiz is available. Your answers are kept safe.',
+              style: Theme.of(context).textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: onReview,
+                child: const Text('Review my answers'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: onReset,
+                child: const Text('Start new version (reset draft)'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

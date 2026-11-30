@@ -25,7 +25,14 @@ void main() {
       description: 'A lesson',
       questions: [
         for (var i = 0; i < 5; i++)
-          QuizQuestion(id: 'q$i', prompt: 'Question $i', options: ['A', 'B']),
+          QuizQuestion(
+            id: 'q$i',
+            prompt: 'Question $i',
+            options: const [
+              Option(id: '0', text: 'A'),
+              Option(id: '1', text: 'B'),
+            ],
+          ),
       ],
     ),
     answers: {for (var i = 0; i < 5; i++) 'q$i': 0},
@@ -88,6 +95,8 @@ void main() {
       );
 
       final item = (await repo.enqueue('learner-a', draft, () => true))!;
+      expect(item.status, SubmissionStatus.pending);
+      expect(item.createdAt, clock.now());
       final changed = draft.copyWith(answers: {...draft.answers, 'q0': 1});
       expect(
         (await repo.enqueue(
@@ -103,6 +112,8 @@ void main() {
         result.ack?.receiptId,
         'server-receipt-${item.snapshot.operationKey}',
       );
+      expect(result.status, SubmissionStatus.acknowledged);
+      expect(result.attemptCount, 2);
       expect(attempted, [
         item.snapshot.operationKey,
         item.snapshot.operationKey,
@@ -127,7 +138,10 @@ void main() {
         }),
       );
       final item = (await repo.enqueue('learner-a', draft, () => true))!;
-      expect((await repo.sync(item, () => true)).pending, isTrue);
+      final result = await repo.sync(item, () => true);
+      expect(result.pending, isTrue);
+      expect(result.status, SubmissionStatus.pending);
+      expect(result.attemptCount, 1);
       expect(requests, 1);
       expect((await store.read('learner-a'))['lift']?.pending, isTrue);
     },
@@ -144,7 +158,10 @@ void main() {
         }),
       );
       final item = (await repo.enqueue('learner-a', draft, () => true))!;
-      expect((await repo.sync(item, () => true)).pending, isTrue);
+      final result = await repo.sync(item, () => true);
+      expect(result.pending, isTrue);
+      expect(result.status, SubmissionStatus.pending);
+      expect(result.attemptCount, 3);
       expect(requests, 3);
 
       requests = 0;
@@ -172,6 +189,7 @@ void main() {
       final item = (await repo.enqueue('learner-a', draft, () => true))!;
       final blocked = await repo.sync(item, () => true);
       expect(blocked.rejection, SubmissionRejection.staleContent);
+      expect(blocked.status, SubmissionStatus.stale);
       expect(
         (await store.read('learner-a'))['lift']?.rejection,
         SubmissionRejection.staleContent,

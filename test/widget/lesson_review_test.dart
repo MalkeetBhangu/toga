@@ -22,10 +22,21 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> start(WidgetTester tester, {bool offline = false}) async {
-    await tap(tester, 'Choose a demo learner');
+  Future<void> signIn(WidgetTester tester) async {
+    await tester.enterText(
+      find.byType(TextFormField).first,
+      'learner-a@example.com',
+    );
+    await tester.enterText(find.byType(TextFormField).last, 'toga-demo-123');
+    await tap(tester, 'Sign in');
     await tap(tester, 'Continue');
-    if (offline) await tap(tester, 'Offline cached');
+  }
+
+  Future<void> start(
+    WidgetTester tester, {
+    bool alreadySignedIn = false,
+  }) async {
+    if (!alreadySignedIn) await signIn(tester);
     await tap(tester, lesson);
     await tap(tester, 'Start quiz');
   }
@@ -40,6 +51,64 @@ void main() {
       await tap(tester, last ? 'Review' : 'Next');
     }
   }
+
+  testWidgets('expired session reports a saved pending submission', (
+    tester,
+  ) async {
+    final client = InMemoryCredentialStorage();
+    final server = InMemoryCredentialStorage();
+    final clock = TestClock();
+    Widget build({bool offline = false}) => app.createMockApp(
+      clientStorage: client,
+      serverStorage: server,
+      clock: clock,
+      offline: offline,
+    );
+
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    await signIn(tester);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(build(offline: true));
+    await tester.pumpAndSettle();
+    await start(tester, alreadySignedIn: true);
+    await answerAndReview(tester);
+    await tap(tester, 'Submit');
+    expect(
+      find.text('Saved safely. Will send when a connection is available'),
+      findsOneWidget,
+    );
+    final queueKey = client.values.keys.singleWhere(
+      (key) => key.contains('.outbox.'),
+    );
+    final queued = client.values[queueKey];
+
+    clock.time = clock.time.add(const Duration(hours: 24));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(build(offline: true));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Welcome back'), findsOneWidget);
+    expect(find.text('Session expired'), findsNothing);
+    final downloads = find.text('View downloaded lessons');
+    await tester.ensureVisible(downloads);
+    await tester.tap(downloads);
+    await tester.pumpAndSettle();
+    await tap(tester, lesson);
+    await tap(tester, 'Start quiz');
+    expect(find.text('Session expired'), findsOneWidget);
+    expect(
+      find.text(
+        'Submission pending: saved answers still need server confirmation. Sign in again to sync them.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Private lesson progress is hidden while locked'),
+      findsOneWidget,
+    );
+    expect(client.values[queueKey], queued);
+  });
 
   testWidgets(
     'reviews every answer, jumps to an edit and shows a confirmed submission',
@@ -113,7 +182,9 @@ void main() {
     }
 
     await mount(offline: false);
-    await start(tester, offline: true);
+    await signIn(tester);
+    await mount(offline: true);
+    await start(tester, alreadySignedIn: true);
     await answerAndReview(tester);
     await tap(tester, 'Submit');
     expect(

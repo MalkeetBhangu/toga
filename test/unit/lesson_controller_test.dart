@@ -111,6 +111,47 @@ void main() {
   );
 
   test(
+    'expiry locks a quiz and prevents answer edits while preserving draft',
+    () async {
+      final clock = TestClock();
+      final storage = InMemoryCredentialStorage();
+      final controller = LessonController(
+        LessonRepository(LessonApi(_LessonTransport()), LessonStore(storage)),
+        clock,
+        initialMode: LessonMode.online,
+      );
+      addTearDown(controller.dispose);
+      final ready = Completer<void>();
+      controller.addListener(() {
+        if (!controller.loading && controller.canStudy && !ready.isCompleted) {
+          ready.complete();
+        }
+      });
+      controller.setSession(
+        Session(
+          learner: const Learner(id: 'a', name: 'A'),
+          privateAccessUntil: clock.now().add(const Duration(hours: 24)),
+        ),
+      );
+      await ready.future;
+      controller.openLesson('lesson', 1);
+      controller.startQuiz();
+      await controller.chooseAnswer(0);
+
+      controller.lockPrivateAccess();
+
+      expect(controller.quizOpen, isTrue);
+      expect(controller.canStudy, isFalse);
+      expect(controller.openedDraft?.answers, {'q1-1': 0});
+      await controller.chooseAnswer(1);
+      expect(controller.openedDraft?.answers, {'q1-1': 0});
+      controller.closeQuiz();
+      expect(controller.quizOpen, isFalse);
+      expect(controller.openedLesson, isNull);
+    },
+  );
+
+  test(
     'an unread catalog shows offline empty and invalid responses show failed',
     () async {
       final transport = _LessonTransport()..invalid = true;

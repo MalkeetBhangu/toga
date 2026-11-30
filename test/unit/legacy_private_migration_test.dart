@@ -20,7 +20,11 @@ void main() {
         QuizQuestion(
           id: 'r1-u$index',
           prompt: 'Question $index',
-          options: const ['A', 'B', 'C'],
+          options: const [
+            Option(id: '0', text: 'A'),
+            Option(id: '1', text: 'B'),
+            Option(id: '2', text: 'C'),
+          ],
         ),
     ],
   );

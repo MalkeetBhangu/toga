@@ -24,6 +24,7 @@ final class SessionController extends ChangeNotifier {
   Session? get session => _session;
   String? get error => _error;
   bool get busy => _busy;
+  String? get expiredLearnerId => _repository.expiredLearnerId;
 
   Future<bool> restore() => _run(_repository.restore);
 
@@ -34,6 +35,8 @@ final class SessionController extends ChangeNotifier {
       _run(() => _repository.signInDemo(learnerId));
 
   Future<bool> signOut() => _run(_repository.signOut);
+
+  Future<bool> expireSession() => _run(_repository.expireSession);
 
   void onResume() => _repository.lockIfLeaseExpired();
 
@@ -54,6 +57,10 @@ final class SessionController extends ChangeNotifier {
       return !_disposed;
     } on AuthException catch (error) {
       _error = error.message;
+      if (error.reason == AuthFailureReason.sessionExpired) {
+        _leaseTimer?.cancel();
+        _leaseTimer = null;
+      }
       return false;
     } finally {
       _busy = false;
@@ -70,7 +77,7 @@ final class SessionController extends ChangeNotifier {
     if (session != null) {
       _leaseTimer = Timer(
         session.privateAccessUntil.difference(_clock.now()),
-        _repository.lock,
+        _repository.lockIfLeaseExpired,
       );
     }
     notifyListeners();

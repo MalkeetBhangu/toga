@@ -28,8 +28,11 @@ final class AuthRepository {
   String? _accessToken;
   int _generation = 0;
   int _tokenGeneration = 0;
+  String? _expiredLearnerId;
+  bool _sessionLocked = false;
 
   Stream<Session?> get sessionChanges => _changes.stream;
+  String? get expiredLearnerId => _expiredLearnerId;
 
   Future<void> signIn(String email, String password) =>
       _authenticate(() => _api.signIn(email.trim(), password));
@@ -58,6 +61,11 @@ final class AuthRepository {
     final record = await _serialize(_tokens.read);
     _requireCurrent(generation);
     if (record == null) return;
+    if (!record.session.allowsPrivateAccessAt(_clock.now())) {
+      _expiredLearnerId = record.session.learner.id;
+      await signOut();
+      throw _expired;
+    }
 
     try {
       await _persist(
@@ -72,7 +80,21 @@ final class AuthRepository {
         _publish(record.session.copyWith(isOffline: true));
         return;
       }
-      if (error.reason != AuthFailureReason.networkUnavailable) await signOut();
+      if (error.reason == AuthFailureReason.networkUnavailable &&
+          !record.session.allowsPrivateAccessAt(_clock.now())) {
+        _expiredLearnerId = record.session.learner.id;
+        await signOut();
+        throw _expired;
+      }
+      if (error.reason == AuthFailureReason.sessionExpired) {
+        _expiredLearnerId = record.session.learner.id;
+        await signOut();
+        throw _expired;
+      }
+      if (error.reason != AuthFailureReason.networkUnavailable) {
+        _expiredLearnerId = record.session.learner.id;
+        await signOut();
+      }
       rethrow;
     }
   }
@@ -82,9 +104,25 @@ final class AuthRepository {
     return _serialize(_tokens.clear);
   }
 
+  Future<void> expireSession() async {
+    final learnerId = _session?.learner.id;
+    if (learnerId == null) return;
+    _expiredLearnerId = learnerId;
+    _generation++;
+    _accessToken = null;
+    _refreshInFlight = null;
+    _sessionLocked = true;
+    _publish(null);
+    await _serialize(_tokens.clear);
+    throw _expired;
+  }
+
   void lockIfLeaseExpired() {
     final session = _session;
-    if (session != null && !_allowsOffline(session)) lock();
+    if (session != null && !_allowsOffline(session)) {
+      _expiredLearnerId = session.learner.id;
+      lock();
+    }
   }
 
   void lock() => _invalidate();
@@ -94,6 +132,7 @@ final class AuthRepository {
     Future<T> Function(String token) send, {
     String? expectedLearnerId,
   }) async {
+    if (_sessionLocked) throw _expired;
     lockIfLeaseExpired();
     final session = _session;
     if (session == null) throw _expired;
@@ -159,6 +198,7 @@ final class AuthRepository {
           _allowsOffline(session)) {
         rethrow;
       }
+      _expiredLearnerId = session?.learner.id;
       await signOut();
       throw _expired;
     }
@@ -191,6 +231,7 @@ final class AuthRepository {
       );
       _requireCurrent(generation);
       _accessToken = grant.accessToken;
+      _expiredLearnerId = null;
       _tokenGeneration++;
       _publish(session);
     });
@@ -206,6 +247,7 @@ final class AuthRepository {
     _generation++;
     _accessToken = null;
     _refreshInFlight = null;
+    _sessionLocked = false;
     if (_session != null) _publish(null);
     return _generation;
   }

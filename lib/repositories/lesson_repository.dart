@@ -87,6 +87,11 @@ final class LessonRepository {
   Future<void> clearDrafts(String learnerId) =>
       _serializeDraft(() => _store.clearDrafts(learnerId));
 
+  Future<void> clearCachedCatalog() async {
+    await _catalogTail;
+    await _store.clearCatalog();
+  }
+
   Future<T> _serializeDraft<T>(Future<T> Function() action) {
     final result = _draftTail.then((_) => action());
     _draftTail = result.then<void>(

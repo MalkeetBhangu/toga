@@ -29,6 +29,8 @@ final class LessonController extends ChangeNotifier {
   Map<String, OutboxItem> _outbox = {};
   Lesson? _opened;
   bool _quizOpen = false;
+  bool _lockedQuizOpen = false;
+  bool _privateLocked = false;
   bool _reviewOpen = false;
   bool _editingReview = false;
   bool _submitting = false;
@@ -36,6 +38,7 @@ final class LessonController extends ChangeNotifier {
   bool _saving = false;
   bool _draftsReady = false;
   bool _disposed = false;
+  bool _hadPendingSubmissionAtSessionEnd = false;
   Timer? _leaseTicker;
   String? _progressError;
   String? _submissionError;
@@ -49,31 +52,18 @@ final class LessonController extends ChangeNotifier {
   bool get loading => _loading;
   bool get saving => _saving;
   Lesson? get openedLesson => _opened;
-  bool get quizOpen => _quizOpen && canStudy;
+  bool get quizOpen => _lockedQuizOpen || (_quizOpen && canStudy);
   bool get reviewOpen => _reviewOpen && canStudy;
   bool get editingReview => _editingReview;
   bool get submitting => _submitting;
+  bool get hadPendingSubmissionAtSessionEnd =>
+      _hadPendingSubmissionAtSessionEnd;
   String? get submissionError => _submissionError;
   OutboxItem? get openedSubmission => submissionFor(_opened?.id);
   SubmissionProgress? get reviewSubmissionProgress =>
       openedSubmission?.snapshot.operationKey == _activeSubmissionKey
       ? _submissionProgress
       : null;
-  LocalQuizScore? get reviewLocalScore {
-    final submission = openedSubmission;
-    if (submission == null) return null;
-    final snapshot = submission.snapshot;
-    final lesson = openedDraft?.lesson;
-    final latest = _opened;
-    return snapshot.localScore ??
-        (lesson?.revision == snapshot.revision
-            ? lesson?.scoreAnswers(snapshot.answers)
-            : null) ??
-        (latest?.revision == snapshot.revision
-            ? latest?.scoreAnswers(snapshot.answers)
-            : null);
-  }
-
   bool get canSubmit =>
       _submissions != null &&
       !_submitting &&
@@ -97,11 +87,30 @@ final class LessonController extends ChangeNotifier {
   Duration? get leaseRemaining =>
       _session?.privateAccessUntil.difference(_clock.now());
   bool get canStudy =>
-      _draftsReady && (_session?.allowsPrivateAccessAt(_clock.now()) ?? false);
+      !_privateLocked &&
+      _draftsReady &&
+      (_session?.allowsPrivateAccessAt(_clock.now()) ?? false);
+  int get unsyncedAnswerCount {
+    final lessonIds = {..._drafts.keys, ..._outbox.keys};
+    var count = 0;
+    for (final lessonId in lessonIds) {
+      final draft = _drafts[lessonId];
+      final submission = _outbox[lessonId];
+      if (submission?.ack != null &&
+          (draft == null ||
+              draft.lesson.revision <= submission!.snapshot.revision)) {
+        continue;
+      }
+      count +=
+          draft?.answers.length ?? submission?.snapshot.answers.length ?? 0;
+    }
+    return count;
+  }
 
   LessonDraft? get openedDraft {
     final lesson = _opened;
     if (lesson == null) return null;
+    if (_lockedQuizOpen && !_privateLocked) return LessonDraft(lesson: lesson);
     return draftFor(lesson.id) ?? LessonDraft(lesson: lesson);
   }
 
@@ -115,11 +124,30 @@ final class LessonController extends ChangeNotifier {
         : null;
   }
 
-  LessonDraft? draftFor(String lessonId) => canStudy ? _drafts[lessonId] : null;
+  LessonDraft? draftFor(String lessonId) =>
+      canStudy || _lockedQuizOpen ? _drafts[lessonId] : null;
+
+  Future<bool> hasPendingSubmissionFor(String learnerId) async {
+    if (_outbox.values.any((item) => item.pending)) return true;
+    final entries = await _submissions?.load(learnerId);
+    return entries?.values.any((item) => item.pending) ?? false;
+  }
 
   void setSession(Session? session) {
     final previous = _session;
+    if (previous != null && session == null) {
+      _hadPendingSubmissionAtSessionEnd = _outbox.values.any(
+        (item) => item.pending,
+      );
+    } else if (session != null) {
+      _hadPendingSubmissionAtSessionEnd = false;
+    }
     _session = session;
+    _privateLocked = false;
+    if (session == null && _lockedQuizOpen) {
+      _lockedQuizOpen = false;
+      _quizOpen = false;
+    }
     if (previous?.learner.id == session?.learner.id) return;
     _generation++;
     _leaseTicker?.cancel();
@@ -130,6 +158,7 @@ final class LessonController extends ChangeNotifier {
     _progressError = null;
     _opened = null;
     _quizOpen = false;
+    _lockedQuizOpen = false;
     _reviewOpen = false;
     _editingReview = false;
     _submitting = false;
@@ -171,6 +200,10 @@ final class LessonController extends ChangeNotifier {
     }
   }
 
+  void refreshLeaseCountdown() {
+    if (!_disposed && _session != null) notifyListeners();
+  }
+
   Future<void> load(LessonMode mode) async {
     final request = ++_request;
     _mode = mode;
@@ -182,10 +215,25 @@ final class LessonController extends ChangeNotifier {
     _loading = false;
     _leaseTicker?.cancel();
     _leaseTicker = feed.offline && _session != null
-        ? Timer.periodic(const Duration(minutes: 1), (_) => notifyListeners())
+        ? Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners())
         : null;
     notifyListeners();
     resumePendingSubmission();
+  }
+
+  Future<void> clearCachedLessons() async {
+    await _repository.clearCachedCatalog();
+    if (_disposed) return;
+    _feed = (
+      lessons: const <Lesson>[],
+      cached: false,
+      offline: true,
+      failed: false,
+    );
+    _opened = null;
+    _quizOpen = false;
+    _reviewOpen = false;
+    notifyListeners();
   }
 
   void openLesson(String id, int revision) {
@@ -195,6 +243,7 @@ final class LessonController extends ChangeNotifier {
     if (lesson == null || _loading) return;
     _opened = lesson;
     _quizOpen = false;
+    _lockedQuizOpen = false;
     _reviewOpen = false;
     _editingReview = false;
     _submissionError = null;
@@ -208,8 +257,45 @@ final class LessonController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void startLockedQuiz() {
+    if (_opened == null || canStudy) return;
+    _lockedQuizOpen = true;
+    _quizOpen = false;
+    _reviewOpen = false;
+    notifyListeners();
+  }
+
+  void lockPrivateAccess() {
+    if (_disposed) return;
+    _privateLocked = true;
+    _leaseTicker?.cancel();
+    _leaseTicker = null;
+    if (_quizOpen || _lockedQuizOpen) {
+      _quizOpen = false;
+      _lockedQuizOpen = true;
+    } else {
+      _session = null;
+      _drafts = {};
+      _outbox = {};
+      _draftsReady = false;
+      _opened = null;
+      _reviewOpen = false;
+      _editingReview = false;
+    }
+    notifyListeners();
+  }
+
   void closeQuiz() {
     _quizOpen = false;
+    _lockedQuizOpen = false;
+    if (_privateLocked) {
+      _session = null;
+      _drafts = {};
+      _outbox = {};
+      _draftsReady = false;
+      _opened = null;
+      _privateLocked = false;
+    }
     _reviewOpen = _editingReview;
     _editingReview = false;
     notifyListeners();
@@ -218,6 +304,7 @@ final class LessonController extends ChangeNotifier {
   void closeLesson() {
     _opened = null;
     _quizOpen = false;
+    _lockedQuizOpen = false;
     _reviewOpen = false;
     _editingReview = false;
     notifyListeners();
@@ -302,11 +389,37 @@ final class LessonController extends ChangeNotifier {
     if (!canStudy || !_canSync || _submitting) return;
     final pending = _outbox.values
         .where(
-          (item) => item.pending && item.delivery != SubmissionDelivery.busy,
+          (item) =>
+              item.pending &&
+              item.delivery != SubmissionDelivery.busy &&
+              !_catalogHasNewerRevision(item),
         )
         .firstOrNull;
     if (pending != null) unawaited(_resume(pending));
   }
+
+  Future<bool> syncOnePendingSubmission() async {
+    if (!canStudy || !_canSync || _submitting) return false;
+    final pending = _outbox.values
+        .where(
+          (item) =>
+              item.pending &&
+              item.delivery != SubmissionDelivery.busy &&
+              !_catalogHasNewerRevision(item),
+        )
+        .firstOrNull;
+    if (pending == null) return false;
+    await _resume(pending);
+    return _outbox[pending.snapshot.lessonId]?.ack != null;
+  }
+
+  bool _catalogHasNewerRevision(OutboxItem item) =>
+      _feed?.lessons.any(
+        (lesson) =>
+            lesson.id == item.snapshot.lessonId &&
+            lesson.revision > item.snapshot.revision,
+      ) ??
+      false;
 
   Future<void> _resume(OutboxItem item) async {
     final generation = _generation;
@@ -350,7 +463,7 @@ final class LessonController extends ChangeNotifier {
 
   Future<void> chooseAnswer(int option) async {
     final draft = openedDraft;
-    if (!quizOpen || draft == null) return;
+    if (!canStudy || !quizOpen || draft == null) return;
     final question = draft.lesson.questions[draft.position];
     if (option < 0 || option >= question.options.length) return;
     await _save(
@@ -360,7 +473,8 @@ final class LessonController extends ChangeNotifier {
 
   Future<void> moveTo(int position) async {
     final draft = openedDraft;
-    if (draft == null ||
+    if (!canStudy ||
+        draft == null ||
         position < 0 ||
         position >= draft.lesson.questions.length) {
       return;
@@ -369,9 +483,10 @@ final class LessonController extends ChangeNotifier {
     await _save(draft.copyWith(position: position));
   }
 
-  Future<void> startNewRevision() async {
+  Future<bool> startNewRevision() async {
     final latest = newerRevision;
-    if (latest != null) await _save(LessonDraft(lesson: latest));
+    if (latest == null) return false;
+    return _save(LessonDraft(lesson: latest), reset: true);
   }
 
   Lesson? get replacementForRejectedSubmission {
@@ -417,10 +532,37 @@ final class LessonController extends ChangeNotifier {
     }
   }
 
+  Future<void> clearStaleRejections() async {
+    final session = _session;
+    final submissions = _submissions;
+    if (session == null || submissions == null) return;
+    final generation = _generation;
+    final staleLessonIds = _outbox.entries
+        .where(
+          (entry) => entry.value.rejection == SubmissionRejection.staleContent,
+        )
+        .map((entry) => entry.key)
+        .toList(growable: false);
+    if (staleLessonIds.isEmpty) return;
+    for (final lessonId in staleLessonIds) {
+      await submissions.discardStale(session.learner.id, lessonId);
+      if (!_current(generation)) return;
+    }
+    _outbox = {..._outbox}
+      ..removeWhere(
+        (lessonId, item) =>
+            staleLessonIds.contains(lessonId) &&
+            item.rejection == SubmissionRejection.staleContent,
+      );
+    _submissionError = null;
+    notifyListeners();
+  }
+
   Future<bool> _save(LessonDraft draft, {bool reset = false}) async {
     final session = _session;
-    if (session == null ||
-        (!quizOpen && !reviewOpen) ||
+    if (!canStudy ||
+        session == null ||
+        (!quizOpen && !reviewOpen && !reset) ||
         _saving ||
         (_submitting && !reset) ||
         (!reset && openedSubmission != null)) {

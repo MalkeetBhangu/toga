@@ -42,16 +42,19 @@ class LessonReviewScreen extends StatelessWidget {
     final answers = submission?.snapshot.answers ?? draft.answers;
     final colors = Theme.of(context).colorScheme;
     final progress = controller.reviewSubmissionProgress;
-    final phase = switch (submission) {
-      null => _ReviewPhase.ready,
-      OutboxItem(ack: _?) => _ReviewPhase.acknowledged,
-      OutboxItem(rejection: _?) => _ReviewPhase.failed,
-      _ when progress?.reconciling == true => _ReviewPhase.reconcile,
-      _ when progress != null => _ReviewPhase.sending,
-      OutboxItem(delivery: SubmissionDelivery.busy)
-          when !controller.submitting =>
+    final phase = switch (submission?.status) {
+      null || SubmissionStatus.draft => _ReviewPhase.ready,
+      SubmissionStatus.pending
+          when submission?.delivery == SubmissionDelivery.busy =>
         _ReviewPhase.failed,
-      _ => _ReviewPhase.pending,
+      SubmissionStatus.pending => _ReviewPhase.pending,
+      SubmissionStatus.syncing when progress?.reconciling == true =>
+        _ReviewPhase.reconcile,
+      SubmissionStatus.syncing => _ReviewPhase.sending,
+      SubmissionStatus.acknowledged => _ReviewPhase.acknowledged,
+      SubmissionStatus.failed ||
+      SubmissionStatus.stale ||
+      SubmissionStatus.authRequired => _ReviewPhase.failed,
     };
     final canEdit =
         phase == _ReviewPhase.ready &&
@@ -133,7 +136,6 @@ class LessonReviewScreen extends StatelessWidget {
                     submission: submission,
                     progress: progress,
                     offline: offline,
-                    score: controller.reviewLocalScore,
                     retry: controller.canSubmit && phase != _ReviewPhase.ready
                         ? controller.submitReview
                         : null,
@@ -169,7 +171,7 @@ class LessonReviewScreen extends StatelessWidget {
                         final int option
                             when option >= 0 &&
                                 option < question.options.length =>
-                          question.options[option],
+                          question.options[option].text,
                         _ => 'Unanswered',
                       },
                       onEdit: canEdit
@@ -214,7 +216,6 @@ class _ReviewPanel extends StatelessWidget {
     required this.submission,
     required this.progress,
     required this.offline,
-    required this.score,
     required this.retry,
     required this.recoveryLabel,
     required this.onRecover,
@@ -224,7 +225,6 @@ class _ReviewPanel extends StatelessWidget {
   final OutboxItem submission;
   final SubmissionProgress? progress;
   final bool offline;
-  final LocalQuizScore? score;
   final VoidCallback? retry;
   final String recoveryLabel;
   final VoidCallback onRecover;
@@ -233,12 +233,11 @@ class _ReviewPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final (background, foreground, icon) = _palette(phase);
-    final localScore = score;
     final acknowledgedScore = submission.ack;
     final rejection = submission.rejection;
     final (heading, detail) = switch (phase) {
       _ReviewPhase.sending => (
-        'Sending - attempt ${progress!.attempt} of 3',
+        'Sending - attempt ${progress?.attempt ?? submission.attemptCount} of 3',
         null,
       ),
       _ReviewPhase.reconcile => (
@@ -323,20 +322,7 @@ class _ReviewPanel extends StatelessWidget {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            if (localScore != null &&
-                                (localScore.correct !=
-                                        acknowledgedScore.score ||
-                                    localScore.total !=
-                                        acknowledgedScore.total))
-                              Text(
-                                'Device estimate differed from the server result.',
-                                style: TextStyle(color: foreground),
-                              ),
-                          ] else
-                            Text(
-                              'Local score unavailable for this revision.',
-                              style: TextStyle(color: foreground),
-                            ),
+                          ],
                         ],
                       ],
                     ),

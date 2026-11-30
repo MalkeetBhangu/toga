@@ -13,6 +13,7 @@ class LessonListScreen extends StatelessWidget {
     this.onSwitch,
     this.onSignOut,
     this.onBack,
+    this.mockServerControlsBuilder,
   });
 
   final LessonController controller;
@@ -20,6 +21,7 @@ class LessonListScreen extends StatelessWidget {
   final VoidCallback? onSwitch;
   final VoidCallback? onSignOut;
   final VoidCallback? onBack;
+  final WidgetBuilder? mockServerControlsBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +63,17 @@ class LessonListScreen extends StatelessWidget {
           ],
         ),
         actions: [
+          if (mockServerControlsBuilder case final controlsBuilder?)
+            IconButton(
+              tooltip: 'Mock server controls',
+              onPressed: () => showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: controlsBuilder,
+              ),
+              icon: const Icon(Icons.developer_mode_outlined),
+            ),
           if (learner != null) _LearnerBadge(learner),
           if (onSwitch != null || onSignOut != null)
             PopupMenuButton<bool>(
@@ -111,10 +124,6 @@ class LessonListScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (learner != null) ...[
-                _ModePicker(controller),
-                const SizedBox(height: 16),
-              ],
               if (controller.loading)
                 const Padding(
                   padding: EdgeInsets.all(24),
@@ -216,63 +225,6 @@ class _LearnerBadge extends StatelessWidget {
   }
 }
 
-class _ModePicker extends StatelessWidget {
-  const _ModePicker(this.controller);
-
-  final LessonController controller;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Semantics(
-      label: 'Demo lesson states',
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final modes in const [
-                [
-                  (LessonMode.offline, 'Offline cached'),
-                  (LessonMode.online, 'Online'),
-                ],
-                [(LessonMode.empty, 'Empty'), (LessonMode.error, 'Error')],
-              ])
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    for (final (mode, label) in modes)
-                      ChoiceChip(
-                        showCheckmark: false,
-                        selected: controller.mode == mode,
-                        label: Text(label),
-                        labelStyle: TextStyle(
-                          color: controller.mode == mode
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
-                        ),
-                        side: BorderSide.none,
-                        backgroundColor: Colors.transparent,
-                        selectedColor: colors.surfaceContainerLowest,
-                        onSelected: (selected) {
-                          if (selected) controller.load(mode);
-                        },
-                      ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _OfflineNotice extends StatelessWidget {
   const _OfflineNotice({required this.remaining});
 
@@ -282,12 +234,13 @@ class _OfflineNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final lease = remaining;
-    final minutes = lease == null
-        ? 0
-        : (lease.inSeconds.clamp(0, 86400) / 60).ceil();
+    final seconds = lease == null ? 0 : lease.inSeconds.clamp(0, 86400);
     final message = lease == null
         ? 'Sign in to access private progress.'
-        : 'Private progress access valid for ${minutes ~/ 60}h ${(minutes % 60).toString().padLeft(2, '0')}m.';
+        : 'Private progress access valid for '
+              '${(seconds ~/ 3600).toString().padLeft(2, '0')}h '
+              '${((seconds % 3600) ~/ 60).toString().padLeft(2, '0')}m '
+              '${(seconds % 60).toString().padLeft(2, '0')}s.';
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -334,6 +287,8 @@ class _LessonCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final count = draft?.answers.length ?? 0;
     final questionCount = lesson.questions.length;
+    final submissionStatus = submission?.status;
+    final isAcknowledged = submissionStatus == SubmissionStatus.acknowledged;
     return Material(
       color: colors.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
@@ -368,20 +323,22 @@ class _LessonCard extends StatelessWidget {
                     ),
                   if (count > 0 || submission != null)
                     _Badge(
-                      submission?.ack != null
-                          ? 'Submitted'
-                          : submission?.pending == true
-                          ? 'Pending submission'
-                          : submission?.rejection != null
-                          ? 'Needs attention'
-                          : 'Unsynced answers',
-                      submission?.ack != null
+                      switch (submissionStatus) {
+                        SubmissionStatus.acknowledged => 'Submitted',
+                        SubmissionStatus.pending => 'Pending submission',
+                        SubmissionStatus.syncing => 'Sending',
+                        SubmissionStatus.failed ||
+                        SubmissionStatus.stale ||
+                        SubmissionStatus.authRequired => 'Needs attention',
+                        SubmissionStatus.draft || null => 'Unsynced answers',
+                      },
+                      isAcknowledged
                           ? Icons.check_circle_outline
                           : Icons.save_outlined,
-                      submission?.ack != null
+                      isAcknowledged
                           ? colors.secondaryContainer
                           : const Color(0xFFFFEEC0),
-                      submission?.ack != null
+                      isAcknowledged
                           ? colors.onSecondaryContainer
                           : const Color(0xFF75410B),
                     ),

@@ -140,7 +140,7 @@ class _LessonQuizScreenState extends State<LessonQuizScreen> {
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: _AnswerCard(
-                              text: option,
+                              text: option.text,
                               selected: draft.answers[question.id] == index,
                               onTap: enabled
                                   ? () => controller.chooseAnswer(index)
